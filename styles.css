@@ -223,9 +223,13 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
 .tile .t-label { color: var(--muted); font-size: 14px; }
 .tile .t-value { font-size: 24px; font-weight: 600; margin-top: 2px; }
 .tile .t-value.live { color: var(--live); }
+.tile .t-pend { margin-top: 0; }
+.tile .t-pend b { color: var(--ink-2); font-weight: 600; }
+.tile .t-pend b.zero { color: inherit; font-weight: inherit; }
 .tile .t-sub { color: var(--muted); font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* card del riepilogo che aprono lo Storico sul loro periodo */
-.tile-link { display: block; width: 100%; min-width: 0; text-align: left; cursor: pointer; }
+/* flex in colonna: un <button> centra il contenuto in verticale, qui resta in alto come nelle tile senza link */
+.tile-link { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; min-width: 0; text-align: left; cursor: pointer; }
 .tile-link:hover { border-color: var(--accent-border); }
 .tile-link:hover .t-label { color: var(--link); }
 .rates-note { color: var(--muted); font-size: 13px; margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

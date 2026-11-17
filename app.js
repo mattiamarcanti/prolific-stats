@@ -552,8 +552,8 @@
     label, data, backgroundColor: color, hoverBackgroundColor: color,
     borderRadius: 4, borderSkipped: 'start', maxBarThickness: 24, categoryPercentage: 0.8, barPercentage: 0.9, ...extra,
   });
-  // segmenti impilati separati da 2px del colore della superficie
-  const stackGap = () => ({ borderColor: tok('--card'), borderWidth: { top: 2, right: 0, bottom: 0, left: 0 } });
+  // segmenti impilati separati da 2px del colore della superficie (sul lato finale: in alto, o a destra per le barre orizzontali)
+  const stackGap = horizontal => ({ borderColor: tok('--card'), borderWidth: horizontal ? { top: 0, right: 2, bottom: 0, left: 0 } : { top: 2, right: 0, bottom: 0, left: 0 } });
 
   // ---------------------------------------------------------- componenti HTML
   function vizCard(id, title, sub, o = {}) {
@@ -765,12 +765,13 @@
     const mr = monthRange(thisMonth), pMonth = period(mr.from, mr.to);
     const bDay = bestOf(r => r.dateKey), bWeek = bestOf(r => dkey(mondayOf(r.when))), bMonth = bestOf(r => r.monthKey);
     const weekText = k => { const m = fromKey(k); return `${weekLabel(m)} ${addDays(m, 6).getFullYear()}`; };
-    const nowSub = p => (p.rs.length ? `${pl(p.rs.length, 'sottomissione', 'sottomissioni')}${p.pend ? ` · ${eur(p.pend)} in attesa` : ''}` : 'nessuna sottomissione');
+    const nowSub = p => (p.rs.length ? pl(p.rs.length, 'sottomissione', 'sottomissioni') : 'nessuna sottomissione');
     // card cliccabile solo se nel periodo c'è almeno una sottomissione:
     // link = [dal, al, preset] apre lo Storico, { month } apre l'infografica del mese nel tab Mensile;
-    // live = periodo in corso, importo in giallo
-    const tile = (label, value, sub, link, live) => {
-      const inner = `<div class="t-label">${label}</div><div class="t-value${live ? ' live' : ''}"${live ? ' title="Periodo in corso"' : ''}>${value}</div><div class="t-sub" title="${esc(sub)}">${esc(sub)}</div>`;
+    // live = periodo in corso, importo in giallo e riga "In attesa" (sempre presente, anche a zero)
+    const tile = (label, value, sub, link, live, pend) => {
+      const pendLine = live ? `<div class="t-sub t-pend">In attesa: <b class="${pend ? '' : 'zero'}">${eur(pend)}</b></div>` : '';
+      const inner = `<div class="t-label">${label}</div><div class="t-value${live ? ' live' : ''}"${live ? ' title="Periodo in corso"' : ''}>${value}</div><div class="t-sub" title="${esc(sub)}">${esc(sub)}</div>${pendLine}`;
       if (link && link.month) return `<button type="button" class="card tile tile-link" data-tmonth="${link.month}" title="Apri l'infografica di ${esc(monthLabel(link.month))}">${inner}</button>`;
       return link ? `<button type="button" class="card tile tile-link" data-thist="${link.join('|')}" title="Vedi nello storico">${inner}</button>` : `<div class="card tile">${inner}</div>`;
     };
@@ -815,11 +816,11 @@
         <div><div class="label">Tempo totale</div><div class="value ink">${durText(a.minutes)}</div><div class="foot">negli studi pagati</div></div>
       </div>
       <div class="tiles">
-        ${tile('Guadagno di oggi', eur(pToday.v), nowSub(pToday), pToday.rs.length && [today, today, 'today'], true)}
+        ${tile('Guadagno di oggi', eur(pToday.v), nowSub(pToday), pToday.rs.length && [today, today, 'today'], true, pToday.pend)}
         ${tile('Guadagno giorno migliore', bDay ? eur(bDay.v) : '—', bDay ? fmtKey(bDay.k) : '', bDay && [bDay.k, bDay.k, ''])}
-        ${tile('Guadagno settimanale', eur(pWeek.v), `${weekText(wFrom)} · ${nowSub(pWeek)}`, pWeek.rs.length && [wFrom, wTo, ''], true)}
+        ${tile('Guadagno settimanale', eur(pWeek.v), `${weekText(wFrom)} · ${nowSub(pWeek)}`, pWeek.rs.length && [wFrom, wTo, ''], true, pWeek.pend)}
         ${tile('Guadagno settimana migliore', bWeek ? eur(bWeek.v) : '—', bWeek ? weekText(bWeek.k) : '', bWeek && [bWeek.k, dkey(addDays(fromKey(bWeek.k), 6)), ''])}
-        ${tile('Guadagno mensile', eur(pMonth.v), `${monthLabel(thisMonth)} · ${nowSub(pMonth)}`, pMonth.rs.length && { month: thisMonth }, true)}
+        ${tile('Guadagno mensile', eur(pMonth.v), `${monthLabel(thisMonth)} · ${nowSub(pMonth)}`, pMonth.rs.length && { month: thisMonth }, true, pMonth.pend)}
         ${tile('Guadagno mese migliore', bMonth ? eur(bMonth.v) : '—', bMonth ? monthLabel(bMonth.k) : '', bMonth && { month: bMonth.k })}
       </div>
       ${ratesNote()}
@@ -1264,13 +1265,22 @@
       const { days } = monthRange(k);
       const [y, m] = k.split('-').map(Number);
       const perDay = Array.from({ length: days }, (_, i) => rs.filter(r => r.when.getDate() === i + 1));
+      // stesse serie e colori del grafico "Mese per mese": screen-out e in attesa compaiono solo se il mese ne ha
+      const part = f => perDay.map(d => round2(sum(d.filter(f), r => r.earned)));
+      const appr = part(r => r.status === 'APPROVED'), scr = part(r => r.status === 'SCREENED OUT');
+      const pend = perDay.map(d => round2(sum(d, r => r.pending)));
+      const earned = perDay.map((_, i) => round2(appr[i] + scr[i]));
+      const bar = { ...stackGap(), categoryPercentage: 0.85, barPercentage: 0.9 };
+      const ds = [barDs('Approvati (premio + bonus)', appr, tok('--series-1'), bar)];
+      if (scr.some(v => v)) ds.push(barDs('Compenso screen-out', scr, tok('--series-2'), bar));
+      if (pend.some(v => v)) ds.push(barDs('In attesa', pend, tok('--series-3'), bar));
       makeChart(`c-m-${k}`, {
         type: 'bar',
-        data: { labels: perDay.map((_, i) => String(i + 1)), datasets: [barDs('Guadagnato', perDay.map(d => round2(sum(d, r => r.earned))), tok('--series-1'), { categoryPercentage: 0.85, barPercentage: 0.9 })] },
+        data: { labels: perDay.map((_, i) => String(i + 1)), datasets: ds },
         options: {
           responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
           interaction: { mode: 'index', intersect: false }, layout: { padding: { top: 10 } },
-          scales: { x: catScale({ ticks: { maxTicksLimit: 16 } }), y: valueScale(eurAxis) },
+          scales: { x: catScale({ stacked: true, ticks: { maxTicksLimit: 16 } }), y: valueScale(eurAxis, { stacked: true }) },
           // clic su un giorno con sottomissioni: Storico filtrato su quel giorno.
           // Rimandato: il nuovo rendering distrugge questo grafico, e Chart.js sta ancora gestendo il clic
           onClick: (e, els) => {
@@ -1279,12 +1289,14 @@
           },
           onHover: (e, els, chart) => { chart.canvas.style.cursor = els.length && perDay[els[0].index].length ? 'pointer' : ''; },
           plugins: {
-            legend: legendOpts(false),
+            legend: legendOpts(ds.length > 1),
             tooltip: tooltipOpts({
               title: it => cap(dfmtFull.format(new Date(y, m - 1, it[0].dataIndex + 1))),
-              label: ctx => ` Guadagnato: ${eur(ctx.parsed.y)}`,
-              afterLabel: ctx => { const d = perDay[ctx.dataIndex]; const pend = sum(d, r => r.pending); return [` Sottomissioni: ${d.length}`].concat(pend ? [` In attesa: ${eur(pend)}`] : []); },
-              footer: it => (perDay[it[0].dataIndex].length ? 'Clic per vederle nello storico' : ''),
+              label: ctx => ` ${ctx.dataset.label}: ${eur(ctx.parsed.y)}`,
+              footer: it => {
+                const i = it[0].dataIndex, n = perDay[i].length;
+                return (ds.length > 1 ? [`Guadagnato: ${eur(earned[i])}`] : []).concat([`Sottomissioni: ${n}`], n ? ['Clic per vederle nello storico'] : []);
+              },
             }),
           },
         },
@@ -1320,16 +1332,34 @@
   // ---------------------------------------------------------- STUDI e RICERCATORI
   // onPick(item): clic su una barra (rimandato: il nuovo rendering distrugge il grafico mentre Chart.js gestisce il clic)
   // pickHint(item): testo in fondo al tooltip che spiega dove porta il clic
+  // metric 'saldo': classifica per guadagnato + in attesa (la lunghezza della barra), così compaiono anche gli studi ancora in revisione
   function topBars(id, items, metric, unitLabel, onPick, pickHint) {
-    const f = metric === 'saldo' ? (it => it.a.saldo) : metric === 'n' ? (it => it.a.n) : (it => it.a.perHour);
+    const f = metric === 'saldo' ? (it => it.a.saldo + it.a.pending) : metric === 'n' ? (it => it.a.n) : (it => it.a.perHour);
     const list = items.filter(it => (metric === 'ph' ? it.a.perHour != null && it.a.nApproved > 0 : f(it) > 0))
       .sort((x, y) => f(y) - f(x)).slice(0, 10);
     const fmt = metric === 'n' ? (v => nf0.format(v)) : metric === 'ph' ? (v => eur(v) + '/h') : (v => eur(v));
     const metricName = metric === 'saldo' ? 'Guadagnato' : metric === 'n' ? 'Sottomissioni' : 'Paga oraria';
     if (!list.length) { const c = document.getElementById(id); if (c) c.parentElement.innerHTML = '<p class="empty-note">Nessun dato da mostrare.</p>'; return; }
+    // Guadagno e Sottomissioni: barre impilate per stato, con i colori degli altri grafici (in attesa = --series-3);
+    // l'etichetta in fondo alla barra è il totale della barra, cioè il valore della classifica
+    const earnedBy = (it, st) => round2(sum(it.rows.filter(r => r.status === st), r => r.earned));
+    const parts = metric === 'saldo' ? [
+      ['Approvati (premio + bonus)', it => earnedBy(it, 'APPROVED'), '--series-1'],
+      ['Compenso screen-out', it => earnedBy(it, 'SCREENED OUT'), '--series-2'],
+      ['In attesa', it => round2(it.a.pending), '--series-3'],
+    ] : metric === 'n' ? [
+      ['Approvate', it => it.a.nApproved, '--series-1'],
+      ['Screened out', it => it.a.nScreened, '--series-2'],
+      ['In attesa', it => it.a.nPending, '--series-3'],
+      ['Non pagate', it => it.a.nLost, '--axis'],
+    ] : [[metricName, it => round2(f(it)), '--series-1']];
+    const gap = stackGap(true);
+    // le serie senza valori tra i 10 mostrati non compaiono (né in legenda né nel tooltip)
+    const ds = parts.map(([l, g, c]) => barDs(l, list.map(g), tok(c), gap)).filter(d => d.data.some(v => v));
+    const money = metric !== 'n';
     makeChart(id, {
       type: 'bar',
-      data: { labels: list.map(it => it.label), datasets: [barDs(metricName, list.map(it => (metric === 'n' ? f(it) : round2(f(it)))), tok('--series-1'))] },
+      data: { labels: list.map(it => it.label), datasets: ds },
       options: {
         indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
         interaction: { mode: 'index', axis: 'y', intersect: false }, layout: { padding: { right: 78 } },
@@ -1338,23 +1368,26 @@
           onHover: (e, els, chart) => { chart.canvas.style.cursor = els.length ? 'pointer' : ''; },
         } : {}),
         scales: {
-          x: valueScale(metric === 'n' ? (v => nf0.format(v)) : eurAxis, { integer: metric === 'n' }),
-          y: catScale({ ticks: { autoSkip: false, callback(v) { return trunc(this.getLabelForValue(v), 30); } } }),
+          x: valueScale(money ? eurAxis : (v => nf0.format(v)), { integer: !money, stacked: true }),
+          y: catScale({ stacked: true, ticks: { autoSkip: false, callback(v) { return trunc(this.getLabelForValue(v), 30); } } }),
         },
         plugins: {
-          legend: legendOpts(false), tipLabels: { enabled: true },
-          tooltip: tooltipOpts({
-            title: it => list[it[0].dataIndex].label,
-            label: ctx => ` ${metricName}: ${fmt(ctx.parsed.x)}`,
-            afterLabel: ctx => {
-              const a = list[ctx.dataIndex].a;
-              return [` Guadagnato: ${eur(a.saldo)}`, ` Sottomissioni: ${a.n} (${a.nApproved} approvate, ${a.nScreened} screened out)`].concat(a.perHour != null ? [` Paga oraria: ${eur(a.perHour)}/h`] : []);
-            },
-            ...(onPick ? { footer: t => (pickHint ? pickHint(list[t[0].dataIndex]) : 'Clic per vederlo nello storico') } : {}),
-          }),
+          legend: legendOpts(ds.length > 1), tipLabels: { enabled: true },
+          tooltip: {
+            ...tooltipOpts({
+              title: it => list[it[0].dataIndex].label,
+              label: ctx => ` ${ctx.dataset.label}: ${money ? eur(ctx.parsed.x) : nf0.format(ctx.parsed.x)}`,
+              afterBody: it => {
+                const a = list[it[0].dataIndex].a;
+                return [`Guadagnato: ${eur(a.saldo)}`, `Sottomissioni: ${a.n}`].concat(a.perHour != null ? [`Paga oraria: ${eur(a.perHour)}/h`] : []);
+              },
+              ...(onPick ? { footer: t => (pickHint ? pickHint(list[t[0].dataIndex]) : 'Clic per vederlo nello storico') } : {}),
+            }),
+            filter: it => it.parsed.x !== 0,
+          },
         },
       },
-    }, v => fmt(v));
+    }, (t, i) => fmt(f(list[i])));
     return unitLabel;
   }
 
@@ -1510,7 +1543,7 @@
     const byN = items.slice().sort((x, y) => y.a.n - x.a.n)[0];
     const { top, rankOf } = topRanked(items);
     groups.forEach(g => { if (rankOf.has(g.key)) g.sub += ` · infografica #${rankOf.get(g.key)}`; });
-    const sub = { saldo: 'I 10 studi che ti hanno fatto guadagnare di più', n: 'I 10 studi a cui hai partecipato più volte' }[SSEG] + ` · clic su uno studio per aprirne l'infografica (se è tra i ${TOP_CARDS} più redditizi) o lo storico`;
+    const sub = { saldo: 'I 10 studi che ti hanno fatto guadagnare di più, compreso quanto è in attesa', n: 'I 10 studi a cui hai partecipato più volte' }[SSEG] + ` · clic su uno studio per aprirne l'infografica (se è tra i ${TOP_CARDS} più redditizi) o lo storico`;
     p.innerHTML = `
       <h2 class="section-title">Studi <span class="sub">${items.length} studi diversi · ${esc(periodText(rows))}</span></h2>
       <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
@@ -1545,7 +1578,7 @@
       .sort((x, y) => (y.a.nScreened * x.a.n - x.a.nScreened * y.a.n) || (y.a.n - x.a.n) || (y.a.nScreened - x.a.nScreened))[0];
     const { top, rankOf } = topRanked(items);
     groups.forEach(g => { if (rankOf.has(g.key)) g.sub += ` · infografica #${rankOf.get(g.key)}`; });
-    const sub = { saldo: 'I 10 ricercatori che ti hanno pagato di più', n: 'I 10 ricercatori con più sottomissioni' }[RSEG] + ` · clic su un ricercatore per aprirne l'infografica (se è tra i ${TOP_CARDS} che ti hanno pagato di più) o lo storico`;
+    const sub = { saldo: 'I 10 ricercatori che ti hanno pagato di più, compreso quanto è in attesa', n: 'I 10 ricercatori con più sottomissioni' }[RSEG] + ` · clic su un ricercatore per aprirne l'infografica (se è tra i ${TOP_CARDS} che ti hanno pagato di più) o lo storico`;
     p.innerHTML = `
       <h2 class="section-title">Ricercatori <span class="sub">${items.length} ricercatori · ${esc(periodText(rows))}</span></h2>
       <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
